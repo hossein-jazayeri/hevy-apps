@@ -24,6 +24,7 @@ class Config:
     operator_name: str | None = None
     operator_contact: str | None = None
     hosting_provider: str | None = None
+    enabled_apps: frozenset[str] | None = None  # None means every app
 
     def __post_init__(self) -> None:
         url = urlsplit(self.base_url)
@@ -89,4 +90,7 @@ def load_config(env: Mapping[str, str], data_dir: Path) -> Config:
         operator_name=env.get("OPERATOR_NAME"),
         operator_contact=env.get("OPERATOR_CONTACT"),
         hosting_provider=env.get("HOSTING_PROVIDER"),
+        enabled_apps=frozenset(n.strip() for n in names.split(",") if n.strip())
+        if (names := env.get("ENABLED_APPS"))
+        else None,
     )

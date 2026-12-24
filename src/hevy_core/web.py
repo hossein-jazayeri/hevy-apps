@@ -1,31 +1,29 @@
-"""Sign-in with Hevy, then routines, one routine, and an exercise's Substitutes tab."""
+"""The service every app plugs into: home page, sign-in, privacy notice and error pages."""
 
 import logging
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Sequence
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path
-from typing import Annotated
 
 import httpx2
 import jinja2
-from fastapi import Depends, FastAPI, HTTPException, Request
-from fastapi import Path as PathParam
+from fastapi import APIRouter, FastAPI, HTTPException, Request
 from fastapi.responses import RedirectResponse, Response
 from fastapi.templating import Jinja2Templates
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from hevy_substitutes.auth import (
+from hevy_core.auth import (
     SCOPES,
     SESSION_LIFETIME_S,
     AuthError,
     NotConnected,
     OAuth,
 )
-from hevy_substitutes.cache import TEMPLATE_LIFETIME_S, ExpiringCache
-from hevy_substitutes.config import Config
-from hevy_substitutes.hevy import Hevy, HevyError
-from hevy_substitutes.substitutes import suggest
+from hevy_core.cache import ExpiringCache
+from hevy_core.config import Config, ConfigError
+from hevy_core.hevy import Hevy, HevyError
 
 log = logging.getLogger(__name__)
 
@@ -35,26 +33,72 @@ _HINTS = {
     429: " Hevy's rate limit was reached; wait a few minutes.",
 }
 
-RoutineId = Annotated[str, PathParam(pattern=r"^[A-Za-z0-9-]{1,64}$")]
+
+@dataclass(frozen=True, slots=True)
+class Platform:
+    """Everything an app gets from the service."""
+
+    render: Callable[[Request, str, dict], Response]
+    # ``hevy(cache)`` is a dependency giving the client of the signed-in user.
+    hevy: Callable[[ExpiringCache | None], Callable[[Request], Iterator[Hevy]]]
+    # Register what to delete when a user's data must go; the argument is the user id.
+    on_forget: Callable[[Callable[[str], None]], None]
+    now: Callable[[], datetime]
+
+
+@dataclass(frozen=True, slots=True)
+class HevyApp:
+    """One app, served under ``/<slug>``.
+
+    Its templates are named ``<slug>/<file>``, and must include ``privacy.html``: what the app
+    reads and keeps, shown in the shared privacy notice.
+    """
+
+    slug: str
+    name: str
+    summary: str
+    templates: Path
+    routes: Callable[[Platform], APIRouter]
+    detail: str = ""  # more about the app, shown on the home page
+
+
+def _enabled(config: Config, apps: Sequence[HevyApp]) -> tuple[HevyApp, ...]:
+    if config.enabled_apps is None:
+        return tuple(apps)
+    if unknown := config.enabled_apps - {a.slug for a in apps}:
+        raise ConfigError(f"ENABLED_APPS names unknown apps: {', '.join(sorted(unknown))}")
+    return tuple(a for a in apps if a.slug in config.enabled_apps)
 
 
 def create_app(
     config: Config,
     oauth: OAuth,
+    apps: Sequence[HevyApp],
     *,
     transport: httpx2.BaseTransport | None = None,
     now: Callable[[], datetime] = lambda: datetime.now(UTC),
 ) -> FastAPI:
+    apps = _enabled(config, apps)
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
     # A foreign host name pointed at 127.0.0.1 must not be able to read these pages.
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=config.allowed_hosts)
+    # Each app's templates sit under its own prefix, so two apps can use the same file names.
     environment = jinja2.Environment(
-        loader=jinja2.FileSystemLoader(Path(__file__).parent / "templates"), autoescape=True
+        loader=jinja2.ChoiceLoader(
+            [
+                jinja2.FileSystemLoader(Path(__file__).parent / "templates"),
+                jinja2.PrefixLoader({a.slug: jinja2.FileSystemLoader(a.templates) for a in apps}),
+            ]
+        ),
+        autoescape=True,
     )
-    environment.globals.update(config=config)
+    environment.globals.update(config=config, apps=apps)
     pages = Jinja2Templates(env=environment)
     # "__Host-" makes the browser insist on Secure, Path=/ and no Domain.
     cookie = "__Host-session" if config.hosted else "session"
+
+    def render(request: Request, name: str, context: dict, status: int = 200) -> Response:
+        return pages.TemplateResponse(request, name, context, status_code=status)
 
     def set_session(response: Response, session_id: str) -> None:
         response.set_cookie(
@@ -80,28 +124,24 @@ def create_app(
             response.headers["Strict-Transport-Security"] = "max-age=31536000"
         return response
 
-    # Per user, because the list includes their custom exercises.
-    templates = ExpiringCache(TEMPLATE_LIFETIME_S)
-    oauth.on_forget = templates.drop
+    def hevy(cache: ExpiringCache | None = None) -> Callable[[Request], Iterator[Hevy]]:
+        def client(request: Request) -> Iterator[Hevy]:
+            session_id = request.cookies.get(cookie)
+            api = Hevy(
+                partial(oauth.access_token, session_id),
+                transport,
+                # Per user, because the list includes their custom exercises.
+                cache and (lambda load: cache.get(oauth.user_id(session_id), load)),
+            )
+            try:
+                yield api
+            finally:
+                api.close()
 
-    def client(request: Request) -> Iterator[Hevy]:
-        session_id = request.cookies.get(cookie)
-        hevy = Hevy(
-            partial(oauth.access_token, session_id),
-            transport,
-            lambda load: templates.get(oauth.user_id(session_id), load),
-        )
-        try:
-            yield hevy
-        finally:
-            hevy.close()
-
-    Client = Annotated[Hevy, Depends(client)]
+        return client
 
     def error_page(request: Request, message: str, status: int) -> Response:
-        return pages.TemplateResponse(
-            request, "error.html", {"message": message}, status_code=status
-        )
+        return render(request, "error.html", {"message": message}, status)
 
     @app.exception_handler(HevyError)
     def hevy_failed(request: Request, error: HevyError) -> Response:
@@ -117,13 +157,17 @@ def create_app(
     def not_connected(request: Request, error: NotConnected) -> Response:
         return RedirectResponse("/connect", status_code=303)
 
+    @app.get("/")
+    def home(request: Request) -> Response:
+        return render(request, "home.html", {})
+
     @app.get("/connect")
     def connect(request: Request) -> Response:
-        return pages.TemplateResponse(request, "connect.html", {})
+        return render(request, "connect.html", {})
 
     @app.get("/privacy")
     def privacy(request: Request) -> Response:
-        return pages.TemplateResponse(request, "privacy.html", {})
+        return render(request, "privacy.html", {})
 
     @app.get("/oauth/start")
     def start(request: Request) -> Response:
@@ -160,28 +204,8 @@ def create_app(
         response.delete_cookie(cookie, secure=config.base_url.startswith("https"))
         return response
 
-    @app.get("/")
-    def routines(request: Request, hevy: Client) -> Response:
-        return pages.TemplateResponse(request, "routines.html", {"routines": hevy.routines()})
-
-    @app.get("/routines/{routine_id}")
-    def routine(request: Request, routine_id: RoutineId, hevy: Client) -> Response:
-        return pages.TemplateResponse(
-            request, "routine.html", {"routine": hevy.routine(routine_id)}
-        )
-
-    @app.get("/routines/{routine_id}/exercises/{index}/substitutes")
-    def substitutes(request: Request, routine_id: RoutineId, index: int, hevy: Client) -> Response:
-        found = hevy.routine(routine_id)
-        exercise = next((e for e in found.exercises if e.index == index), None)
-        if exercise is None:
-            raise HTTPException(404, "No such exercise in this routine")
-        items = suggest(hevy, found, exercise, now())
-        context = {
-            "routine": found,
-            "exercise": exercise,
-            "substitutes": items,
-        }
-        return pages.TemplateResponse(request, "substitutes.html", context)
+    platform = Platform(render=render, hevy=hevy, on_forget=oauth.on_forget, now=now)
+    for each in apps:
+        app.include_router(each.routes(platform), prefix=f"/{each.slug}")
 
     return app

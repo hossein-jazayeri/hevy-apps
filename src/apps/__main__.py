@@ -7,10 +7,11 @@ from pathlib import Path
 import uvicorn
 from dotenv import load_dotenv
 
-from hevy_substitutes.auth import OAuth
-from hevy_substitutes.config import ConfigError, load_config
-from hevy_substitutes.store import Store, local_key
-from hevy_substitutes.web import create_app
+from apps import registry
+from hevy_core.auth import OAuth
+from hevy_core.config import ConfigError, load_config
+from hevy_core.store import Store, local_key
+from hevy_core.web import create_app
 
 
 def main() -> None:
@@ -22,9 +23,9 @@ def main() -> None:
         config = load_config(os.environ, Path(__file__).resolve().parents[2] / "data")
         key = config.encryption_key or local_key(config.data_dir / "token.key")
         store = Store(config.data_dir / "sessions.sqlite3", key)
+        app = create_app(config, OAuth(config, store), registry.ALL)
     except (ConfigError, ValueError) as error:
         raise SystemExit(f"Configuration error: {error}") from None
-    app = create_app(config, OAuth(config, store))
     # No access log: the sign-in callback carries its code in the URL.
     uvicorn.run(app, host=config.bind_host, port=config.port, access_log=False)
 

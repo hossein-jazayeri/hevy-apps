@@ -1,8 +1,14 @@
-# Hevy substitutes
+# Hevy apps
 
-A read-only web app that lists substitute exercises for your Hevy routines.
+A web service for small add-ons to [Hevy](https://www.hevyapp.com). They share one Hevy sign-in,
+and each has its own address under the home page. It is an independent add-on, not affiliated with
+or endorsed by Hevy.
+
+| App | Address | What it does |
+| --- | --- | --- |
+| Substitutes | `/substitutes` | Lists substitute exercises for your routines |
+
 It only reads from the Hevy API, so it changes nothing in your account.
-It is an independent add-on, not affiliated with or endorsed by Hevy.
 
 ## Run
 
@@ -10,8 +16,8 @@ It is an independent add-on, not affiliated with or endorsed by Hevy.
    - Redirect URI: `http://127.0.0.1:8000/oauth/callback`
    - Scopes: `read-routine`, `read-exercise`, `read-workout`
 2. Put `EXERCISE_SUBSTITUTION_CLIENT_ID=...` and `EXERCISE_SUBSTITUTION_CLIENT_SECRET=...` in `.env`.
-3. Run `.venv/bin/python -m hevy_substitutes`.
-4. Open http://127.0.0.1:8000, connect to Hevy, pick a routine, then pick an exercise.
+3. Run `.venv/bin/python -m apps`.
+4. Open http://127.0.0.1:8000, choose an app and connect to Hevy.
 
 The tokens are stored encrypted in `data/sessions.sqlite3`; the key of a local run is in
 `data/token.key`. Git ignores both.
@@ -27,12 +33,31 @@ Set these on the host, and add `<APP_BASE_URL>/oauth/callback` to the OAuth app'
 | `DATA_DIR` | A directory on storage that survives restarts |
 | `TOKEN_ENCRYPTION_KEY` | Output of `python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"` |
 | `OPERATOR_NAME`, `OPERATOR_CONTACT`, `HOSTING_PROVIDER` | Shown in the privacy notice |
+| `ENABLED_APPS` | Optional: the apps to switch on, comma separated. All when unset |
 
 The `Dockerfile` builds an image that any container host can run; mount storage at `/data`.
 The host must terminate HTTPS. Run one instance with one process: token refreshes are locked
 in memory, and a refresh token works only once.
 
-## How the list is made
+## Add an app
+
+    src/hevy_core/          sign-in, token storage, Hevy client, page layout
+    src/apps/substitutes/   one app: routes, rules, templates
+    src/apps/registry.py    the list of apps
+
+1. Create `src/apps/<name>/` with an `APP = HevyApp(...)`, as in `substitutes`.
+2. Add it to `ALL` in `src/apps/registry.py`.
+3. Add `templates/privacy.html`: what the app reads and keeps.
+
+An app imports from `hevy_core` and itself, never from another app; a test checks this. All apps
+share one Hevy OAuth client, so users approve one set of permissions for all of them.
+
+## Substitutes: the intention
+
+Substitutes should be a new tab on Hevy's exercise page, next to Summary, History and How to.
+Hevy's public API cannot add one, so this app is a working prototype of that tab.
+
+## Substitutes: how the list is made
 
 - Same primary muscle, compatible exercise type, not already in the routine.
 - No versions of the same exercise: a name that contains the other, ignoring tool and set-up.

@@ -1,8 +1,10 @@
 {% extends "base.html" %}
 {% block title %}Connect to Hevy{% endblock %}
 {% block content %}
-<h1>Connect Hevy Substitutes to Hevy</h1>
-<p><strong>What it does:</strong> suggests substitute exercises for the exercises in your routines.</p>
+<h1>Connect Hevy Apps to Hevy</h1>
+{% for app in apps %}
+<p><strong>{{ app.name }}:</strong> {{ app.summary }}</p>
+{% endfor %}
 <p><strong>What it asks to read:</strong> your routines, your exercises and your workout history. It cannot change them.</p>
 {% if config.hosted %}
 <p><strong>Who receives your data:</strong> {{ config.operator_name }}, who runs this app, and the hosting provider, {{ config.hosting_provider }}. Nobody else. Your routines and workouts are not saved.</p>

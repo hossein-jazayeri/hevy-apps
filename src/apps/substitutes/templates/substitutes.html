@@ -1,11 +1,12 @@
 {% extends "base.html" %}
 {% block title %}Substitutes: {{ exercise.title }}{% endblock %}
+{% block nav %} &middot; <a href="/substitutes">Routines</a>{% endblock %}
 {% block content %}
 {% macro equipment_name(value) -%}
 {{ "no equipment" if value == "none" else (value or "")|replace("_", " ") }}
 {%- endmacro %}
-{% set here = "/routines/%s/exercises/%d/substitutes"|format(routine.id, exercise.index) %}
-<p><a href="/routines/{{ routine.id }}">{{ routine.title }}</a></p>
+{% set here = "/substitutes/routines/%s/exercises/%d"|format(routine.id, exercise.index) %}
+<p><a href="/substitutes/routines/{{ routine.id }}">{{ routine.title }}</a></p>
 <h1>{{ exercise.title }}</h1>
 <nav class="tabs" aria-label="Exercise"><a href="{{ here }}" aria-current="page">Substitutes</a></nav>
 

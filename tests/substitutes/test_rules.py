@@ -2,14 +2,14 @@ from datetime import UTC, datetime
 
 import pytest
 
-from hevy_substitutes.hevy import LoggedSet
-from hevy_substitutes.substitutes import (
+from apps.substitutes.rules import (
     estimate_one_rm,
     family_of,
     is_variation,
     movement_of,
     start_weight,
 )
+from hevy_core.hevy import LoggedSet
 
 NOW = datetime(2026, 12, 23, tzinfo=UTC)
 
