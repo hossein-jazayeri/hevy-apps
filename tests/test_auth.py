@@ -1,4 +1,5 @@
 import stat
+from collections.abc import Callable
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
@@ -7,10 +8,14 @@ import pytest
 from fastapi.testclient import TestClient
 
 from fake_hevy import FakeHevy
-from hevy_substitutes.auth import OAuth, TokenStore
+from hevy_substitutes.auth import OAuth
+from hevy_substitutes.config import Config
+from hevy_substitutes.store import Store, local_key
 from hevy_substitutes.web import create_app
 
-ORIGIN = {"Origin": "http://127.0.0.1:8000"}
+LOCAL = "http://127.0.0.1:8000"
+PUBLIC = "https://substitutes.example"
+DAY = 24 * 3600
 
 
 class Clock:
@@ -31,18 +36,40 @@ def clock() -> Clock:
 
 
 @pytest.fixture
-def token_file(tmp_path: Path) -> Path:
-    return tmp_path / "data" / "tokens.json"
+def database(tmp_path: Path) -> Path:
+    return tmp_path / "data" / "sessions.sqlite3"
 
 
 @pytest.fixture
-def web(fake: FakeHevy, clock: Clock, token_file: Path) -> TestClient:
-    transport = httpx2.MockTransport(fake)
-    oauth = OAuth(
-        "client-id", "client-secret", TokenStore(token_file), transport=transport, clock=clock
-    )
-    app = create_app(oauth, transport=transport)
-    return TestClient(app, base_url="http://127.0.0.1:8000", follow_redirects=False)
+def browser(fake: FakeHevy, clock: Clock, database: Path) -> Callable[..., TestClient]:
+    """``browser()`` is a new browser with its own cookies, all talking to one app."""
+    apps: dict[str, object] = {}
+
+    def make(base_url: str = LOCAL) -> TestClient:
+        if base_url not in apps:
+            hosted = (
+                {}
+                if base_url == LOCAL
+                else {
+                    "encryption_key": local_key(database.parent / "token.key"),
+                    "operator_name": "Example Operator",
+                    "operator_contact": "privacy@example.com",
+                    "hosting_provider": "Example Host",
+                }
+            )
+            config = Config("client-id", "client-secret", base_url=base_url, **hosted)
+            store = Store(database, local_key(database.parent / "token.key"))
+            transport = httpx2.MockTransport(fake)
+            oauth = OAuth(config, store, transport=transport, clock=clock)
+            apps[base_url] = create_app(config, oauth, transport=transport)
+        return TestClient(apps[base_url], base_url=base_url, follow_redirects=False)
+
+    return make
+
+
+@pytest.fixture
+def web(browser: Callable[..., TestClient]) -> TestClient:
+    return browser()
 
 
 def start(web: TestClient) -> dict[str, str]:
@@ -51,123 +78,177 @@ def start(web: TestClient) -> dict[str, str]:
     return {k: v[0] for k, v in parse_qs(url.query).items()}
 
 
+def callback(web: TestClient, state: str, **params: str) -> httpx2.Response:
+    return web.get("/oauth/callback", params={"state": state, **(params or {"code": "good-code"})})
+
+
 def sign_in(web: TestClient) -> None:
-    state = start(web)["state"]
-    response = web.get("/oauth/callback", params={"code": "good-code", "state": state})
-    assert response.headers["location"] == "/"
+    assert callback(web, start(web)["state"]).headers["location"] == "/"
+
+
+def bearer(fake: FakeHevy) -> str:
+    return fake.requests[-1].headers["authorization"]
 
 
 def test_pages_ask_to_connect_first(web: TestClient, fake: FakeHevy) -> None:
-    response = web.get("/")
-
-    assert response.headers["location"] == "/connect"
+    assert web.get("/").headers["location"] == "/connect"
     assert "Connect to Hevy" in web.get("/connect").text
     assert fake.requests == []
 
 
-def test_sign_in_stores_tokens_privately_and_uses_them(
-    web: TestClient, fake: FakeHevy, token_file: Path
+def test_sign_in_keeps_encrypted_tokens_in_private_files(
+    web: TestClient, fake: FakeHevy, database: Path
 ) -> None:
     query = start(web)
-    assert query["client_id"] == "client-id"
-    assert query["redirect_uri"] == "http://127.0.0.1:8000/oauth/callback"
+    assert query["redirect_uri"] == f"{LOCAL}/oauth/callback"
     assert "client-secret" not in str(query)
 
-    web.get("/oauth/callback", params={"code": "good-code", "state": query["state"]})
+    before = web.cookies["session"]
+    callback(web, query["state"])
 
-    assert fake.token_forms[0]["client_secret"] == "client-secret"
-    assert stat.S_IMODE(token_file.stat().st_mode) == 0o600
+    assert web.cookies["session"] != before  # a new session id after sign-in
     assert web.get("/").status_code == 200
-    assert fake.requests[-1].headers["authorization"] == "Bearer access-1"
+    assert bearer(fake) == "Bearer access-1"
+    stored = database.read_bytes()
+    for secret in (b"access-1", b"refresh-1", web.cookies["session"].encode()):
+        assert secret not in stored
+    for file in (database, database.parent / "token.key"):
+        assert stat.S_IMODE(file.stat().st_mode) == 0o600
 
 
-def test_callback_needs_a_state_from_this_app_and_only_once(
-    web: TestClient, fake: FakeHevy
+def test_each_browser_has_its_own_sign_in(
+    browser: Callable[..., TestClient], fake: FakeHevy
 ) -> None:
-    bad = web.get("/oauth/callback", params={"code": "good-code", "state": "forged"})
-    assert bad.status_code == 502
+    alice, bob, stranger = browser(), browser(), browser()
+    sign_in(alice)
+    fake.user = "user-b"
+    sign_in(bob)
+
+    assert stranger.get("/").headers["location"] == "/connect"
+    alice.get("/")
+    assert bearer(fake) == "Bearer access-1"
+    bob.get("/")
+    assert bearer(fake) == "Bearer access-2"
+
+    bob.post("/disconnect", headers={"Origin": LOCAL})
+    assert bob.get("/").headers["location"] == "/connect"
+    assert alice.get("/").status_code == 200
+
+
+def test_state_works_only_once_and_only_in_the_browser_that_started(
+    browser: Callable[..., TestClient], fake: FakeHevy
+) -> None:
+    attacker, victim = browser(), browser()
+    state = start(attacker)["state"]
+    start(victim)
+
+    assert callback(victim, state).status_code == 502
+    assert callback(browser(), state).status_code == 502
+    assert callback(attacker, "forged").status_code == 502
     assert fake.token_forms == []
 
-    state = start(web)["state"]
-    web.get("/oauth/callback", params={"code": "good-code", "state": state})
-    again = web.get("/oauth/callback", params={"code": "good-code", "state": state})
-    assert again.status_code == 502
+    state = start(attacker)["state"]
+    cookie = attacker.cookies["session"]
+    callback(attacker, state)
+    attacker.cookies.set("session", cookie)
+    assert callback(attacker, state).status_code == 502
     assert len(fake.token_forms) == 1
 
 
-def test_expired_state_is_refused(web: TestClient, clock: Clock, fake: FakeHevy) -> None:
+def test_expired_state_and_declined_access(web: TestClient, clock: Clock, fake: FakeHevy) -> None:
     state = start(web)["state"]
     clock.now += 601
+    assert callback(web, state).status_code == 502
 
-    response = web.get("/oauth/callback", params={"code": "good-code", "state": state})
-
-    assert response.status_code == 502
-    assert fake.token_forms == []
-
-
-def test_declined_access(web: TestClient, fake: FakeHevy) -> None:
-    state = start(web)["state"]
-
-    response = web.get("/oauth/callback", params={"error": "access_denied", "state": state})
-
-    assert response.status_code == 400
+    assert callback(web, start(web)["state"], error="access_denied").status_code == 400
     assert fake.token_forms == []
 
 
 def test_expired_access_token_is_refreshed_and_rotated(
-    web: TestClient, clock: Clock, fake: FakeHevy, token_file: Path
+    web: TestClient, clock: Clock, fake: FakeHevy
 ) -> None:
     sign_in(web)
     clock.now += 3600
-
     assert web.get("/").status_code == 200
     clock.now += 3600
     assert web.get("/").status_code == 200
 
     assert [f.get("refresh_token") for f in fake.token_forms[1:]] == ["refresh-1", "refresh-2"]
-    assert "refresh-3" in token_file.read_text()
 
 
 def test_rejected_access_token_is_refreshed_once(web: TestClient, fake: FakeHevy) -> None:
     sign_in(web)
-    fake.rejected.add("access-1")  # not expired yet, but Hevy says 401
+    fake.rejected.add("access-1")
 
     assert web.get("/").status_code == 200
     assert [f["grant_type"] for f in fake.token_forms] == ["authorization_code", "refresh_token"]
 
 
-def test_revoked_access_leads_back_to_connect(
-    web: TestClient, clock: Clock, fake: FakeHevy
+@pytest.mark.parametrize(("status", "deleted"), [(400, True), (401, False), (500, False)])
+def test_refused_refresh_deletes_tokens_only_when_access_ended(
+    web: TestClient, clock: Clock, fake: FakeHevy, status: int, deleted: bool
 ) -> None:
     sign_in(web)
     clock.now += 3600
-    fake.token_status = 400
+    fake.token_status = status
+    response = web.get("/")
+    assert response.status_code == (502 if status == 500 else 303)
+    assert "refresh-1" not in response.text
+
+    fake.token_status = 200
+    assert web.get("/").status_code == (303 if deleted else 200)
+
+
+def test_sign_in_ends_after_30_days(
+    web: TestClient, clock: Clock, fake: FakeHevy, database: Path
+) -> None:
+    sign_in(web)
+    clock.now += 31 * DAY
 
     assert web.get("/").headers["location"] == "/connect"
+    assert len(fake.token_forms) == 1  # deleted, not refreshed
 
 
-def test_failed_refresh_keeps_the_tokens(
-    web: TestClient, clock: Clock, fake: FakeHevy, token_file: Path
-) -> None:
-    sign_in(web)
-    clock.now += 3600
-    fake.token_status = 500
-    before = token_file.read_text()
-
-    response = web.get("/")
-
-    assert response.status_code == 502
-    assert "refresh-1" not in response.text
-    assert token_file.read_text() == before
-
-
-def test_disconnect_only_from_this_app(web: TestClient, token_file: Path) -> None:
+def test_disconnect_only_from_this_app(web: TestClient) -> None:
     sign_in(web)
 
     assert web.post("/disconnect", headers={"Origin": "http://evil.example"}).status_code == 403
-    assert token_file.exists()
-    assert web.post("/disconnect", headers=ORIGIN).headers["location"] == "/connect"
-    assert not token_file.exists()
+    assert web.get("/").status_code == 200
+    response = web.post("/disconnect", headers={"Origin": LOCAL})
+    assert response.headers["location"] == "/connect"
+    assert web.get("/").headers["location"] == "/connect"
+
+
+def test_hosted_app(browser: Callable[..., TestClient], fake: FakeHevy) -> None:
+    web = browser(PUBLIC)
+    first = web.get("/oauth/start")
+    cookie = first.headers["set-cookie"]
+    for flag in ("__Host-session=", "HttpOnly", "Secure", "SameSite=lax", "Path=/"):
+        assert flag in cookie
+    query = parse_qs(urlsplit(first.headers["location"]).query)
+    assert query["redirect_uri"] == [f"{PUBLIC}/oauth/callback"]
+    callback(web, query["state"][0])
+    page = web.get("/")
+
+    assert page.status_code == 200
+    assert page.headers["cache-control"] == "no-store"
+    assert "max-age" in page.headers["strict-transport-security"]
+    privacy = web.get("/privacy").text
+    for text in ("Example Operator", "privacy@example.com", "Example Host"):
+        assert text in privacy
+    assert "your own computer" not in privacy + web.get("/connect").text
+    assert web.get("/", headers={"host": "127.0.0.1"}).status_code == 400
+    assert web.post("/disconnect", headers={"Origin": PUBLIC}).status_code == 303
+
+
+def test_sign_in_started_on_localhost_moves_to_the_redirect_host(
+    browser: Callable[..., TestClient],
+) -> None:
+    web = browser()
+
+    response = web.get("/oauth/start", headers={"host": "localhost:8000"})
+
+    assert response.headers["location"] == f"{LOCAL}/oauth/start"
 
 
 def test_privacy_notice_and_independence_line_need_no_connection(

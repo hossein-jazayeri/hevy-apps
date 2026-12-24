@@ -1,0 +1,20 @@
+# Render Blueprint. Free services have no lasting disk: a restart signs everyone out.
+services:
+  - type: web
+    name: hevy-substitutes
+    runtime: docker
+    plan: free
+    branch: hosting
+    envVars:
+      - key: EXERCISE_SUBSTITUTION_CLIENT_ID
+        sync: false
+      - key: EXERCISE_SUBSTITUTION_CLIENT_SECRET
+        sync: false
+      - key: OPERATOR_NAME
+        sync: false
+      - key: OPERATOR_CONTACT
+        sync: false
+      - key: HOSTING_PROVIDER
+        value: Render
+      - key: TOKEN_ENCRYPTION_KEY
+        generateValue: true

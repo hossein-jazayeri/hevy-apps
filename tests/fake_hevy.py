@@ -42,7 +42,10 @@ def workout(day: str, *template_ids: str) -> dict[str, Any]:
 class FakeHevy:
     def __init__(self) -> None:
         self.requests: list[httpx2.Request] = []
-        self.issued = 0  # the tokens currently valid are access-N and refresh-N
+        self.issued = 0  # token pairs are numbered access-N and refresh-N
+        self.user = "user-a"  # who the next authorization code belongs to
+        self.access = {"access-0": "user-a"}  # valid token -> user
+        self.refresh = {"refresh-0": "user-a"}
         self.token_forms: list[dict[str, str]] = []
         self.token_status = 200
         self.rejected: set[str] = set()  # access tokens the API no longer accepts
@@ -78,7 +81,7 @@ class FakeHevy:
         if path == "/api/token":
             return self._token(request)
         token = request.headers.get("authorization", "").removeprefix("Bearer ")
-        if token != f"access-{self.issued}" or token in self.rejected:
+        if token not in self.access or token in self.rejected:
             return httpx2.Response(401, json={"error": "unauthorized"})
         lists = {
             "/v1/routines": ("routines", [self.routine]),
@@ -102,19 +105,25 @@ class FakeHevy:
     def _token(self, request: httpx2.Request) -> httpx2.Response:
         form = {k: v[0] for k, v in parse_qs(request.content.decode()).items()}
         self.token_forms.append(form)
-        valid = (
-            form.get("code") == "good-code"
-            if form["grant_type"] == "authorization_code"
-            else form.get("refresh_token") == f"refresh-{self.issued}"
-        )
-        if self.token_status != 200 or not valid:
+        refreshing = form["grant_type"] == "refresh_token"
+        if refreshing:
+            user = self.refresh.get(form.get("refresh_token", ""))
+        else:
+            user = self.user if form.get("code") == "good-code" else None
+        if self.token_status != 200 or user is None:
             status = self.token_status if self.token_status != 200 else 400
             return httpx2.Response(status, json={"error": "invalid_grant"})
+        if refreshing:
+            del self.refresh[form["refresh_token"]]  # a refresh token works once
         self.issued += 1
+        self.access[f"access-{self.issued}"] = user
+        self.refresh[f"refresh-{self.issued}"] = user
         body = {
             "access_token": f"access-{self.issued}",
             "refresh_token": f"refresh-{self.issued}",
             "token_type": "Bearer",
             "expires_in": 3600,
         }
+        if not refreshing:
+            body["user_id"] = user
         return httpx2.Response(200, json=body)

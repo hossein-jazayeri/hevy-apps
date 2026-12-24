@@ -6,7 +6,9 @@ import pytest
 from fastapi.testclient import TestClient
 
 from fake_hevy import ROUTINE_ID, FakeHevy, logged, template, workout
-from hevy_substitutes.auth import OAuth, Tokens, TokenStore
+from hevy_substitutes.auth import OAuth
+from hevy_substitutes.config import Config
+from hevy_substitutes.store import Store, Tokens, local_key
 from hevy_substitutes.web import create_app
 
 URL = f"/routines/{ROUTINE_ID}/exercises/0/substitutes"
@@ -19,15 +21,20 @@ def fake() -> FakeHevy:
 
 @pytest.fixture
 def web(fake: FakeHevy, tmp_path: Path) -> TestClient:
-    store = TokenStore(tmp_path / "tokens.json")
-    store.save(Tokens("access-0", "refresh-0", expires_at=float("inf")))
+    config = Config("client", "secret", data_dir=tmp_path)
+    store = Store(tmp_path / "sessions.sqlite3", local_key(tmp_path / "token.key"))
+    tokens = Tokens("access-0", "refresh-0", expires_at=float("inf"))
+    store.sign_in("session-id", "user-a", tokens, expires=float("inf"))
     transport = httpx2.MockTransport(fake)
     app = create_app(
-        OAuth("client", "secret", store, transport=transport),
+        config,
+        OAuth(config, store, transport=transport),
         transport=transport,
         now=lambda: datetime(2026, 12, 23, tzinfo=UTC),
     )
-    return TestClient(app, base_url="http://127.0.0.1:8000")
+    client = TestClient(app, base_url="http://127.0.0.1:8000")
+    client.cookies.set("session", "session-id")
+    return client
 
 
 def test_pages_link_from_routines_to_the_tab(web: TestClient) -> None:
@@ -105,6 +112,20 @@ def test_bodyweight_exercise_can_be_replaced_by_a_rep_exercise(
     fake.templates[0]["type"] = kind
 
     assert 'data-substitute="Chest Press (Machine)"' in web.get(URL).text
+
+
+def test_exercise_list_is_fetched_once_and_dropped_on_disconnect(
+    web: TestClient, fake: FakeHevy
+) -> None:
+    def fetches() -> int:
+        return sum(r.url.path == "/v1/exercise_templates" for r in fake.requests)
+
+    web.get(URL)
+    web.get(URL)
+    assert fetches() == 1
+
+    web.post("/disconnect", headers={"Origin": "http://127.0.0.1:8000"})
+    assert web.get(URL, follow_redirects=False).headers["location"] == "/connect"
 
 
 def test_recently_done_exercise_is_not_cut_from_a_long_list(

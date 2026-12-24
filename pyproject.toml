@@ -12,6 +12,7 @@ dependencies = [
     "uvicorn>=0.58,<0.59",
     "httpx2>=2.18,<3",
     "python-dotenv>=1.2,<2",
+    "cryptography>=51,<52",
 ]
 
 [dependency-groups]
@@ -39,4 +40,4 @@ src = ["src", "tests"]
 select = ["E", "F", "W", "I", "B", "UP", "SIM", "S", "PT", "RUF"]
 
 [tool.ruff.lint.per-file-ignores]
-"tests/**" = ["S101", "S105", "S106"]
+"tests/**" = ["S101", "S104", "S105", "S106"]

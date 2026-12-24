@@ -1,7 +1,8 @@
 # Hevy substitutes
 
-A local, read-only web page that lists substitute exercises.
-It only sends GET requests to the Hevy API, so it changes nothing in your account.
+A read-only web app that lists substitute exercises for your Hevy routines.
+It only reads from the Hevy API, so it changes nothing in your account.
+It is an independent add-on, not affiliated with or endorsed by Hevy.
 
 ## Run
 
@@ -12,7 +13,24 @@ It only sends GET requests to the Hevy API, so it changes nothing in your accoun
 3. Run `.venv/bin/python -m hevy_substitutes`.
 4. Open http://127.0.0.1:8000, connect to Hevy, pick a routine, then pick an exercise.
 
-The tokens are stored in `data/tokens.json`, readable only by you and ignored by git.
+The tokens are stored encrypted in `data/sessions.sqlite3`; the key of a local run is in
+`data/token.key`. Git ignores both.
+
+## Host it
+
+Set these on the host, and add `<APP_BASE_URL>/oauth/callback` to the OAuth app's redirect URIs.
+
+| Variable | Value |
+| --- | --- |
+| `APP_BASE_URL` | The public `https://` address, without a path |
+| `HOST`, `PORT` | Where to listen, for example `0.0.0.0` and `8000` |
+| `DATA_DIR` | A directory on storage that survives restarts |
+| `TOKEN_ENCRYPTION_KEY` | Output of `python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"` |
+| `OPERATOR_NAME`, `OPERATOR_CONTACT`, `HOSTING_PROVIDER` | Shown in the privacy notice |
+
+The `Dockerfile` builds an image that any container host can run; mount storage at `/data`.
+The host must terminate HTTPS. Run one instance with one process: token refreshes are locked
+in memory, and a refresh token works only once.
 
 ## How the list is made
 
@@ -24,6 +42,15 @@ The tokens are stored in `data/tokens.json`, readable only by you and ignored by
 - "Same movement" is a label only. Hevy has no movement field, so it is guessed from the name.
 - A starting weight needs a normal set of 1 to 10 reps from the last 90 days.
 - "Recently done" looks at your latest 50 workouts when choosing which 5 to show.
+
+### Render (free)
+
+1. In Render, choose **New**, then **Blueprint**, and pick this repository and the `hosting` branch.
+2. Enter the client ID, client secret, operator name and contact when asked.
+3. Add `<the service's address>/oauth/callback` to the OAuth app's redirect URIs.
+
+The free service sleeps after 15 minutes without traffic, takes about a minute to wake, and has
+no lasting storage, so users connect again after a restart.
 
 ## Develop
 
