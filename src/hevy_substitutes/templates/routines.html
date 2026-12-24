@@ -1,0 +1,15 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>Routines</h1>
+<ul>
+  {% for routine in routines %}
+  <li><a href="/routines/{{ routine.id }}">{{ routine.title }}</a></li>
+  {% else %}
+  <li>No routines in your Hevy account.</li>
+  {% endfor %}
+</ul>
+<form method="post" action="/disconnect">
+  <button type="submit">Disconnect</button>
+  <span class="muted">Forgets the sign-in here. To revoke access, use "Apps and AI plugins" in your Hevy profile settings.</span>
+</form>
+{% endblock %}

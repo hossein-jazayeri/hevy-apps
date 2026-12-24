@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+{% block title %}Privacy notice{% endblock %}
+{% block content %}
+<h1>Privacy notice</h1>
+<p>Hevy Substitutes runs on your own computer.</p>
+<h2>What it reads, and why</h2>
+<ul>
+  <li><strong>Routines:</strong> to show your exercises and their planned reps.</li>
+  <li><strong>Exercise list, including your custom exercises:</strong> to find substitutes.</li>
+  <li><strong>Workout history:</strong> to order substitutes and suggest a starting weight.</li>
+</ul>
+<p>It reads this from Hevy when you open a page. It uses it for nothing else.</p>
+<h2>What it keeps</h2>
+<p>Only the sign-in tokens Hevy issues, in <code>data/tokens.json</code> on this computer. It does not save your routines or workouts.</p>
+<h2>Who receives it</h2>
+<p>Nobody. There are no analytics, advertising or AI services. The app sends requests only to Hevy.</p>
+<h2>Your choices</h2>
+<p>The legal basis is your consent, which you give by connecting. Withdraw it at any time: disconnect below to delete the stored sign-in, and remove the app under "Apps and AI plugins" in your Hevy profile settings to end its access.</p>
+<form method="post" action="/disconnect">
+  <button type="submit">Disconnect</button>
+</form>
+<p>Hevy integrations are for people aged 16 or over.</p>
+{% endblock %}

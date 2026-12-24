@@ -1,0 +1,42 @@
+{% extends "base.html" %}
+{% block title %}Substitutes: {{ exercise.title }}{% endblock %}
+{% block content %}
+{% macro equipment_name(value) -%}
+{{ "no equipment" if value == "none" else (value or "")|replace("_", " ") }}
+{%- endmacro %}
+{% set here = "/routines/%s/exercises/%d/substitutes"|format(routine.id, exercise.index) %}
+<p><a href="/routines/{{ routine.id }}">{{ routine.title }}</a></p>
+<h1>{{ exercise.title }}</h1>
+<nav class="tabs" aria-label="Exercise"><a href="{{ here }}" aria-current="page">Substitutes</a></nav>
+
+<section class="about">
+  <p>Up to 5 exercises to do instead of this one.</p>
+  <ul>
+    <li><strong>Exercise selection:</strong> same main muscle, not already in this routine, no variations of this exercise, and one per lift (one deadlift, one press).</li>
+    <li><strong>Order:</strong> most shared secondary muscles first, then most recently done.</li>
+    <li><strong>Starting weight:</strong> estimated from your own sets of that exercise in the last 90 days (10 reps or fewer), for this routine's planned reps.</li>
+  </ul>
+</section>
+
+<ul>
+  {% for item in substitutes %}
+  <li data-substitute="{{ item.title }}">
+    <strong>{{ item.title }}</strong>
+    <span class="muted">{{ equipment_name(item.equipment) }}{% if item.same_movement %} &middot; same movement{% endif %}</span><br>
+    {% if item.start_weight_kg is not none %}
+    Start at about {{ "%g"|format(item.start_weight_kg) }} kg for {{ exercise.target_reps }} reps.
+    {% endif %}
+    <span class="muted">
+      {% if item.last_done %}
+      Last done {{ item.last_done.isoformat() }}{% if item.last_weight_kg is not none %}: {{ "%g"|format(item.last_weight_kg) }} kg{% endif %}{% if item.last_reps is not none %} &times; {{ "%g"|format(item.last_reps) }}{% endif %}
+      {% else %}
+      No history yet: work up from a light weight.
+      {% endif %}
+    </span>
+  </li>
+  {% else %}
+  <li>No substitutes found.</li>
+  {% endfor %}
+</ul>
+<p class="muted">Swap with "Replace exercise" in Hevy. This page changes nothing in your account.</p>
+{% endblock %}

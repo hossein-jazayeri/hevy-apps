@@ -1,0 +1,10 @@
+{% extends "base.html" %}
+{% block title %}{{ routine.title }}{% endblock %}
+{% block content %}
+<h1>{{ routine.title }}</h1>
+<ul>
+  {% for exercise in routine.exercises %}
+  <li><a href="/routines/{{ routine.id }}/exercises/{{ exercise.index }}/substitutes">{{ exercise.title }}</a></li>
+  {% endfor %}
+</ul>
+{% endblock %}
