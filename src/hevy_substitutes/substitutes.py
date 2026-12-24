@@ -41,7 +41,7 @@ _MOVEMENTS = tuple(
 _TOOLS = re.compile(r"\b(?:smith machine|barbell|dumbbell|kettlebell|cable|machine|band|plate)\b")
 _VARIANTS = re.compile(
     r"\b(?:(?:single|one) (?:arm|leg)|(?:close|wide|narrow|neutral|reverse) grip"
-    r"|incline|decline|flat|seated|standing|lying|paused|weighted|assisted)\b"
+    r"|incline|decline|flat|horizontal|vertical|seated|standing|lying|paused|weighted|assisted)\b"
 )
 
 # The live API returns "bodyweight_weighted" and "bodyweight_assisted", which differ from
@@ -73,9 +73,19 @@ def movement_of(title: str) -> str | None:
     return next((name for name, pattern in _MOVEMENTS if pattern.search(title)), None)
 
 
+def _singular(word: str) -> str:
+    """ "extensions" -> "extension", "crunches" -> "crunch", "flies" -> "fly"; "press" stays."""
+    if word.endswith("ies"):
+        return f"{word[:-3]}y"
+    if word.endswith(("ches", "shes", "sses", "xes")):
+        return word[:-2]
+    return re.sub(r"(?<!s)s$", "", word)
+
+
 def _base_name(title: str) -> str:
     """The exercise's name without its tool and set-up: "Single Leg Hip Thrust" -> "hip thrust"."""
     name = re.sub(r"\([^)]*\)", " ", title.casefold()).replace("-", " ")
+    name = " ".join(_singular(word) for word in name.split())
     name = " ".join(_TOOLS.sub(" ", name).split())
     stripped = " ".join(_VARIANTS.sub(" ", name).split())
     # One word ("row" from "Seated Row") would match far too much, so keep the longer name.
@@ -90,14 +100,13 @@ def is_variation(title: str, other: str) -> bool:
     return f" {first} " in f" {second} " or f" {second} " in f" {first} "
 
 
-_SAME_WORD = {"butterfly": "fly", "crossover": "fly", "flye": "fly", "flie": "fly"}
+_SAME_WORD = {"butterfly": "fly", "crossover": "fly", "flye": "fly"}
 
 
 def family_of(title: str) -> str:
     """What kind of lift a name is: its last word, so every "... Deadlift" is one family."""
     name = re.sub(r"\b(pull|push) down\b", r"\1down", _base_name(title))
     last = (name or title.casefold()).split()[-1]
-    last = re.sub(r"(?<!s)s$", "", last)
     return _SAME_WORD.get(last, last)
 
 

@@ -27,7 +27,7 @@ It is an independent add-on, not affiliated with or endorsed by Hevy.
 
 - **Working app:** https://hevy-substitutes.onrender.com
 - **Repository:** https://github.com/hossein-jazayeri/hevy-apps
-- **Screenshots** (made with sample data): `1-routines.png`, `2-routine.png`, `3-substitutes.png`
+- **Screenshots** (from the live app): `1-routines.png`, `2-routine.png`, `3-substitutes.png`
 
 ## Testing instructions
 
