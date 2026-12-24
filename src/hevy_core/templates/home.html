@@ -1,0 +1,13 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>Hevy Apps</h1>
+<ul>
+  {% for app in apps %}
+  <li><a href="/{{ app.slug }}">{{ app.name }}</a><br><span class="muted">{{ app.summary }}</span>
+    {% if app.detail %}<p>{{ app.detail }}</p>{% endif %}
+  </li>
+  {% else %}
+  <li>No apps are switched on.</li>
+  {% endfor %}
+</ul>
+{% endblock %}

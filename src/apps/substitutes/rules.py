@@ -8,7 +8,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 
-from hevy_substitutes.hevy import Exercise, Hevy, LoggedSet, Routine, Template
+from hevy_core.hevy import Exercise, Hevy, LoggedSet, Routine, Template
 
 MAX_SHOWN = 5  # each one costs a history request
 WEIGHT_STEP_KG = 2.5

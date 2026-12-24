@@ -10,6 +10,9 @@ Deadline: January 16, 2027, 23:59 PST. Rules: https://www.hevyapp.com/labs/rules
 
 ## What it does
 
+**The intention:** substitutes become a new tab on Hevy's exercise page, next to Summary, History
+and How to. An outside app cannot add a tab to Hevy, so this web app is a working prototype of it.
+
 When you cannot or do not want to do an exercise, the app lists others that work the same main
 muscle. It leaves out variations of the same exercise and offers one per lift. Exercises that
 share more secondary muscles come first, then the ones you did most recently. Where your own
@@ -25,15 +28,15 @@ It is an independent add-on, not affiliated with or endorsed by Hevy.
 
 ## Links
 
-- **Working app:** https://hevy-substitutes.onrender.com
+- **Working app:** https://hevy-substitutes.onrender.com/substitutes
 - **Repository:** https://github.com/hossein-jazayeri/hevy-apps
 - **Screenshots** (from the live app): `1-routines.png`, `2-routine.png`, `3-substitutes.png`
 
 ## Testing instructions
 
-1. Open https://hevy-substitutes.onrender.com and choose **Connect to Hevy**.
+1. Open https://hevy-substitutes.onrender.com/substitutes and choose **Connect to Hevy**.
 2. Sign in and approve the three read permissions.
-3. Pick a routine, then an exercise.
+3. Choose **Hevy Substitutes**, pick a routine, then an exercise.
 4. Read the suggestions on the **Substitutes** tab.
 5. Choose **Disconnect** on the routines page to delete your stored sign-in.
 

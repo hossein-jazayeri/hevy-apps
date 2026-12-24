@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>{% block title %}Hevy Substitutes{% endblock %}</title>
+  <title>{% block title %}Hevy Apps{% endblock %}</title>
   <style>
     body { font-family: system-ui, sans-serif; max-width: 40rem; margin: 1.5rem auto; padding: 0 1rem; }
     ul { list-style: none; padding: 0; }
@@ -19,10 +19,10 @@
   </style>
 </head>
 <body>
-  <p><a href="/">Home</a></p>
+  <p><a href="/">Home</a>{% block nav %}{% endblock %}</p>
   {% block content %}{% endblock %}
   <footer class="muted">
-    <p>Hevy Substitutes is an independent add-on. It is not affiliated with, sponsored or endorsed by Hevy. &middot; <a href="/privacy">Privacy</a></p>
+    <p>Hevy Apps is an independent add-on. It is not affiliated with, sponsored or endorsed by Hevy. &middot; <a href="/privacy">Privacy</a></p>
   </footer>
 </body>
 </html>

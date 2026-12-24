@@ -3,7 +3,7 @@ requires = ["hatchling>=1.27"]
 build-backend = "hatchling.build"
 
 [project]
-name = "hevy-substitutes"
+name = "hevy-apps"
 version = "0.1.0"
 requires-python = ">=3.15"
 dependencies = [
@@ -19,10 +19,10 @@ dependencies = [
 dev = ["pytest>=9.2,<10", "ruff>=0.17,<0.18"]
 
 [project.scripts]
-hevy-substitutes = "hevy_substitutes.__main__:main"
+hevy-apps = "apps.__main__:main"
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/hevy_substitutes"]
+packages = ["src/hevy_core", "src/apps"]
 
 [tool.pytest.ini_options]
 minversion = "9.0"

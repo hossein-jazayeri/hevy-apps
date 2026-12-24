@@ -3,8 +3,8 @@ from pathlib import Path
 
 import pytest
 
-from hevy_substitutes.config import ConfigError, load_config
-from hevy_substitutes.store import Store
+from hevy_core.config import ConfigError, load_config
+from hevy_core.store import Store
 
 CLIENT = {
     "EXERCISE_SUBSTITUTION_CLIENT_ID": "id",
@@ -27,6 +27,16 @@ def test_local_by_default() -> None:
     assert not config.hosted
     assert config.redirect_uri == "http://127.0.0.1:8000/oauth/callback"
     assert "very-secret" not in repr(config)
+
+
+@pytest.mark.parametrize(
+    ("value", "enabled"),
+    [(None, None), ("", None), ("substitutes", {"substitutes"}), (" a, b ,", {"a", "b"})],
+)
+def test_enabled_apps(value: str | None, enabled: set[str] | None) -> None:
+    env = CLIENT if value is None else {**CLIENT, "ENABLED_APPS": value}
+
+    assert load_config(env, Path("data")).enabled_apps == enabled
 
 
 def test_hosted() -> None:

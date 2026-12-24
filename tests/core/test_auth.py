@@ -7,11 +7,12 @@ import httpx2
 import pytest
 from fastapi.testclient import TestClient
 
+from apps import registry
 from fake_hevy import FakeHevy
-from hevy_substitutes.auth import OAuth
-from hevy_substitutes.config import Config
-from hevy_substitutes.store import Store, local_key
-from hevy_substitutes.web import create_app
+from hevy_core.auth import OAuth
+from hevy_core.config import Config
+from hevy_core.store import Store, local_key
+from hevy_core.web import create_app
 
 LOCAL = "http://127.0.0.1:8000"
 PUBLIC = "https://substitutes.example"
@@ -61,7 +62,7 @@ def browser(fake: FakeHevy, clock: Clock, database: Path) -> Callable[..., TestC
             store = Store(database, local_key(database.parent / "token.key"))
             transport = httpx2.MockTransport(fake)
             oauth = OAuth(config, store, transport=transport, clock=clock)
-            apps[base_url] = create_app(config, oauth, transport=transport)
+            apps[base_url] = create_app(config, oauth, registry.ALL, transport=transport)
         return TestClient(apps[base_url], base_url=base_url, follow_redirects=False)
 
     return make
@@ -91,7 +92,7 @@ def bearer(fake: FakeHevy) -> str:
 
 
 def test_pages_ask_to_connect_first(web: TestClient, fake: FakeHevy) -> None:
-    assert web.get("/").headers["location"] == "/connect"
+    assert web.get("/substitutes").headers["location"] == "/connect"
     assert "Connect to Hevy" in web.get("/connect").text
     assert fake.requests == []
 
@@ -107,7 +108,7 @@ def test_sign_in_keeps_encrypted_tokens_in_private_files(
     callback(web, query["state"])
 
     assert web.cookies["session"] != before  # a new session id after sign-in
-    assert web.get("/").status_code == 200
+    assert web.get("/substitutes").status_code == 200
     assert bearer(fake) == "Bearer access-1"
     stored = database.read_bytes()
     for secret in (b"access-1", b"refresh-1", web.cookies["session"].encode()):
@@ -124,15 +125,15 @@ def test_each_browser_has_its_own_sign_in(
     fake.user = "user-b"
     sign_in(bob)
 
-    assert stranger.get("/").headers["location"] == "/connect"
-    alice.get("/")
+    assert stranger.get("/substitutes").headers["location"] == "/connect"
+    alice.get("/substitutes")
     assert bearer(fake) == "Bearer access-1"
-    bob.get("/")
+    bob.get("/substitutes")
     assert bearer(fake) == "Bearer access-2"
 
     bob.post("/disconnect", headers={"Origin": LOCAL})
-    assert bob.get("/").headers["location"] == "/connect"
-    assert alice.get("/").status_code == 200
+    assert bob.get("/substitutes").headers["location"] == "/connect"
+    assert alice.get("/substitutes").status_code == 200
 
 
 def test_state_works_only_once_and_only_in_the_browser_that_started(
@@ -169,9 +170,9 @@ def test_expired_access_token_is_refreshed_and_rotated(
 ) -> None:
     sign_in(web)
     clock.now += 3600
-    assert web.get("/").status_code == 200
+    assert web.get("/substitutes").status_code == 200
     clock.now += 3600
-    assert web.get("/").status_code == 200
+    assert web.get("/substitutes").status_code == 200
 
     assert [f.get("refresh_token") for f in fake.token_forms[1:]] == ["refresh-1", "refresh-2"]
 
@@ -180,7 +181,7 @@ def test_rejected_access_token_is_refreshed_once(web: TestClient, fake: FakeHevy
     sign_in(web)
     fake.rejected.add("access-1")
 
-    assert web.get("/").status_code == 200
+    assert web.get("/substitutes").status_code == 200
     assert [f["grant_type"] for f in fake.token_forms] == ["authorization_code", "refresh_token"]
 
 
@@ -191,12 +192,12 @@ def test_refused_refresh_deletes_tokens_only_when_access_ended(
     sign_in(web)
     clock.now += 3600
     fake.token_status = status
-    response = web.get("/")
+    response = web.get("/substitutes")
     assert response.status_code == (502 if status == 500 else 303)
     assert "refresh-1" not in response.text
 
     fake.token_status = 200
-    assert web.get("/").status_code == (303 if deleted else 200)
+    assert web.get("/substitutes").status_code == (303 if deleted else 200)
 
 
 def test_sign_in_ends_after_30_days(
@@ -205,7 +206,7 @@ def test_sign_in_ends_after_30_days(
     sign_in(web)
     clock.now += 31 * DAY
 
-    assert web.get("/").headers["location"] == "/connect"
+    assert web.get("/substitutes").headers["location"] == "/connect"
     assert len(fake.token_forms) == 1  # deleted, not refreshed
 
 
@@ -213,10 +214,10 @@ def test_disconnect_only_from_this_app(web: TestClient) -> None:
     sign_in(web)
 
     assert web.post("/disconnect", headers={"Origin": "http://evil.example"}).status_code == 403
-    assert web.get("/").status_code == 200
+    assert web.get("/substitutes").status_code == 200
     response = web.post("/disconnect", headers={"Origin": LOCAL})
     assert response.headers["location"] == "/connect"
-    assert web.get("/").headers["location"] == "/connect"
+    assert web.get("/substitutes").headers["location"] == "/connect"
 
 
 def test_hosted_app(browser: Callable[..., TestClient], fake: FakeHevy) -> None:
@@ -228,7 +229,7 @@ def test_hosted_app(browser: Callable[..., TestClient], fake: FakeHevy) -> None:
     query = parse_qs(urlsplit(first.headers["location"]).query)
     assert query["redirect_uri"] == [f"{PUBLIC}/oauth/callback"]
     callback(web, query["state"][0])
-    page = web.get("/")
+    page = web.get("/substitutes")
 
     assert page.status_code == 200
     assert page.headers["cache-control"] == "no-store"
@@ -237,7 +238,7 @@ def test_hosted_app(browser: Callable[..., TestClient], fake: FakeHevy) -> None:
     for text in ("Example Operator", "privacy@example.com", "Example Host"):
         assert text in privacy
     assert "your own computer" not in privacy + web.get("/connect").text
-    assert web.get("/", headers={"host": "127.0.0.1"}).status_code == 400
+    assert web.get("/substitutes", headers={"host": "127.0.0.1"}).status_code == 400
     assert web.post("/disconnect", headers={"Origin": PUBLIC}).status_code == 303
 
 

@@ -1,4 +1,4 @@
-from hevy_substitutes.cache import ExpiringCache
+from hevy_core.cache import ExpiringCache
 
 
 def test_cache_keeps_per_key_until_expiry_or_drop() -> None:

@@ -12,8 +12,8 @@ from urllib.parse import urlencode
 
 import httpx2
 
-from hevy_substitutes.config import Config
-from hevy_substitutes.store import Store, Tokens
+from hevy_core.config import Config
+from hevy_core.store import Store, Tokens
 
 log = logging.getLogger(__name__)
 
@@ -54,13 +54,16 @@ class OAuth:
         self._store = store
         self._transport = transport
         self._clock = clock
-        # Called with the user id when their data must go.
-        self.on_forget: Callable[[str], None] = lambda user_id: None
+        self._forgetters: list[Callable[[str], None]] = []
         # A refresh token works once: one refresh at a time per user (in this one process).
         self._locks = tuple(threading.Lock() for _ in range(64))
 
     def _lock(self, user_id: str) -> threading.Lock:
         return self._locks[hash(user_id) % len(self._locks)]
+
+    def on_forget(self, callback: Callable[[str], None]) -> None:
+        """``callback(user_id)`` runs when a user's data must go."""
+        self._forgetters.append(callback)
 
     def start(self, session_id: str | None) -> tuple[str, str]:
         """The session to remember and the Hevy address to send the browser to."""
@@ -131,7 +134,8 @@ class OAuth:
 
     def _forget(self, user_id: str) -> None:
         self._store.forget(user_id)
-        self.on_forget(user_id)
+        for forget in self._forgetters:
+            forget(user_id)
 
     def disconnect(self, session_id: str | None) -> None:
         try:

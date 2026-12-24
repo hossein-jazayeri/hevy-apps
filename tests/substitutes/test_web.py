@@ -5,13 +5,15 @@ import httpx2
 import pytest
 from fastapi.testclient import TestClient
 
+from apps import registry
 from fake_hevy import ROUTINE_ID, FakeHevy, logged, template, workout
-from hevy_substitutes.auth import OAuth
-from hevy_substitutes.config import Config
-from hevy_substitutes.store import Store, Tokens, local_key
-from hevy_substitutes.web import create_app
+from hevy_core.auth import OAuth
+from hevy_core.config import Config
+from hevy_core.store import Store, Tokens, local_key
+from hevy_core.web import create_app
 
-URL = f"/routines/{ROUTINE_ID}/exercises/0/substitutes"
+ROUTINE = f"/substitutes/routines/{ROUTINE_ID}"
+URL = f"{ROUTINE}/exercises/0"
 
 
 @pytest.fixture
@@ -29,6 +31,7 @@ def web(fake: FakeHevy, tmp_path: Path) -> TestClient:
     app = create_app(
         config,
         OAuth(config, store, transport=transport),
+        registry.ALL,
         transport=transport,
         now=lambda: datetime(2026, 12, 23, tzinfo=UTC),
     )
@@ -38,9 +41,13 @@ def web(fake: FakeHevy, tmp_path: Path) -> TestClient:
 
 
 def test_pages_link_from_routines_to_the_tab(web: TestClient) -> None:
-    assert f'href="/routines/{ROUTINE_ID}"' in web.get("/").text
-    page = web.get(f"/routines/{ROUTINE_ID}").text
+    home = web.get("/").text
+    assert 'href="/substitutes"' in home
+    assert "next to Summary, History and How to" in home
+    assert f'href="{ROUTINE}"' in web.get("/substitutes").text
+    page = web.get(ROUTINE).text
     assert f'href="{URL}"' in page
+    assert 'href="/substitutes">Routines</a>' in page
     assert "Push &lt;day&gt;" in page
 
 
@@ -142,6 +149,6 @@ def test_recently_done_exercise_is_not_cut_from_a_long_list(
 
 
 def test_errors(web: TestClient) -> None:
-    assert web.get(f"/routines/{ROUTINE_ID}/exercises/9/substitutes").status_code == 404
-    assert web.get("/routines/unknown").status_code == 404
+    assert web.get(f"{ROUTINE}/exercises/9").status_code == 404
+    assert web.get("/substitutes/routines/unknown").status_code == 404
     assert web.get("/", headers={"host": "evil.example"}).status_code == 400

@@ -3,24 +3,22 @@
 {% block content %}
 <h1>Privacy notice</h1>
 {% if config.hosted %}
-<p>Hevy Substitutes is run by {{ config.operator_name }}. Contact: {{ config.operator_contact }}.</p>
+<p>Hevy Apps is run by {{ config.operator_name }}. Contact: {{ config.operator_contact }}.</p>
 {% else %}
-<p>Hevy Substitutes runs on your own computer.{% if config.operator_contact %} Contact: {{ config.operator_contact }}.{% endif %}</p>
+<p>Hevy Apps runs on your own computer.{% if config.operator_contact %} Contact: {{ config.operator_contact }}.{% endif %}</p>
 {% endif %}
 <h2>What it reads, and why</h2>
-<ul>
-  <li><strong>Routines:</strong> to show your exercises and their planned reps.</li>
-  <li><strong>Exercise list, including your custom exercises:</strong> to find substitutes.</li>
-  <li><strong>Workout history:</strong> to order substitutes and suggest a starting weight.</li>
-</ul>
-<p>It reads this from Hevy when you open a page. It uses it for nothing else.</p>
+{% for app in apps %}
+<h3>{{ app.name }}</h3>
+{% include app.slug ~ "/privacy.html" %}
+{% endfor %}
+<p>This is read from Hevy when you open a page, and used for nothing else.</p>
 <h2>What it keeps</h2>
 <ul>
   <li>Your Hevy user id and the sign-in tokens Hevy issues, with the tokens encrypted.</li>
   <li>One cookie that keeps you signed in. It is not used for tracking.</li>
   <li>Error and sign-in messages in its log, without tokens or workout data.</li>
 </ul>
-<p>It does not save your routines or workouts. It holds your exercise list, including custom exercises, in memory for about 5 minutes so that pages need fewer requests.</p>
 <h2>For how long</h2>
 <p>A sign-in lasts up to 30 days. The tokens are deleted when no sign-in is left, when you disconnect, or when the app learns that you revoked its access.</p>
 <h2>Who receives it</h2>
