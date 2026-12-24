@@ -1,25 +1,29 @@
-"""Hevy OAuth (authorization code grant), as in https://developers.hevy.com/authentication."""
+"""Hevy OAuth (authorization code grant), as in https://developers.hevy.com/authentication.
 
-import json
-import os
+Each browser has its own session. Tokens belong to the Hevy user the session signed in as.
+"""
+
+import logging
 import secrets
 import threading
 import time
 from collections.abc import Callable
-from dataclasses import asdict, dataclass, field
-from pathlib import Path
 from urllib.parse import urlencode
 
 import httpx2
 
+from hevy_substitutes.config import Config
+from hevy_substitutes.store import Store, Tokens
+
+log = logging.getLogger(__name__)
+
 AUTHORIZE_URL = "https://hevy.com/oauth/authorize"
 TOKEN_URL = "https://hevy.com/api/token"  # noqa: S105 (an address, not a secret)
-# Must be registered, character for character, on the Hevy OAuth app.
-REDIRECT_URI = "http://127.0.0.1:8000/oauth/callback"
 # Chosen on the Hevy OAuth app, not sent in the authorization request.
 SCOPES = ("read-routine", "read-exercise", "read-workout")
 
 STATE_LIFETIME_S = 600
+SESSION_LIFETIME_S = 30 * 24 * 3600
 EXPIRY_MARGIN_S = 60
 
 
@@ -31,115 +35,127 @@ class AuthError(Exception):
     """The OAuth exchange failed. Messages never contain codes, tokens or the secret."""
 
 
-@dataclass(frozen=True, slots=True)
-class Tokens:
-    access_token: str = field(repr=False)
-    refresh_token: str = field(repr=False)
-    expires_at: float
-
-
-class TokenStore:
-    """The tokens in a file only the current user can read."""
-
-    def __init__(self, path: Path) -> None:
-        self._path = path
-
-    def load(self) -> Tokens | None:
-        try:
-            return Tokens(**json.loads(self._path.read_text(encoding="utf-8")))
-        except FileNotFoundError, ValueError, TypeError:
-            return None
-
-    def save(self, tokens: Tokens) -> None:
-        self._path.parent.mkdir(parents=True, exist_ok=True)
-        temporary = self._path.with_suffix(".tmp")
-        temporary.unlink(missing_ok=True)
-        handle = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-        with os.fdopen(handle, "w", encoding="utf-8") as file:
-            json.dump(asdict(tokens), file)
-            file.flush()
-            os.fsync(file.fileno())
-        # Atomic: a crash leaves the old file or the new one, never half of either.
-        os.replace(temporary, self._path)
-
-    def clear(self) -> None:
-        self._path.unlink(missing_ok=True)
+class _Refused(Exception):
+    def __init__(self, status: int) -> None:
+        super().__init__(status)
+        self.status = status
 
 
 class OAuth:
     def __init__(
         self,
-        client_id: str,
-        client_secret: str,
-        store: TokenStore,
+        config: Config,
+        store: Store,
         *,
         transport: httpx2.BaseTransport | None = None,
         clock: Callable[[], float] = time.time,
     ) -> None:
-        self._client_id = client_id
-        self._client_secret = client_secret
+        self._config = config
         self._store = store
         self._transport = transport
         self._clock = clock
-        # A refresh token works once, so only one thread may refresh at a time.
-        self._lock = threading.Lock()
-        self._states: dict[str, float] = {}
+        # Called with the user id when their data must go.
+        self.on_forget: Callable[[str], None] = lambda user_id: None
+        # A refresh token works once: one refresh at a time per user (in this one process).
+        self._locks = tuple(threading.Lock() for _ in range(64))
 
-    def authorize_url(self) -> str:
+    def _lock(self, user_id: str) -> threading.Lock:
+        return self._locks[hash(user_id) % len(self._locks)]
+
+    def start(self, session_id: str | None) -> tuple[str, str]:
+        """The session to remember and the Hevy address to send the browser to."""
+        session_id = session_id or secrets.token_urlsafe(32)
         state = secrets.token_urlsafe(32)
-        self._states[state] = self._clock() + STATE_LIFETIME_S
-        query = {"client_id": self._client_id, "redirect_uri": REDIRECT_URI, "state": state}
-        return f"{AUTHORIZE_URL}?{urlencode(query)}"
+        now = self._clock()
+        self._store.purge(now)
+        self._store.add_state(state, session_id, now + STATE_LIFETIME_S)
+        query = {
+            "client_id": self._config.client_id,
+            "redirect_uri": self._config.redirect_uri,
+            "state": state,
+        }
+        return session_id, f"{AUTHORIZE_URL}?{urlencode(query)}"
 
-    def check_state(self, state: str | None) -> None:
-        """Accept only a state this process issued, and only once."""
-        expires = self._states.pop(state or "", None)
-        if expires is None or expires < self._clock():
+    def check_state(self, session_id: str | None, state: str | None) -> None:
+        if not (session_id and state) or not self._store.take_state(
+            state, session_id, self._clock()
+        ):
+            log.warning("sign-in rejected: unknown or expired state")
             raise AuthError("This sign-in link is unknown or expired. Start again.")
 
-    def connect(self, code: str) -> None:
-        with self._lock:
-            self._store.save(self._request({"grant_type": "authorization_code", "code": code}))
+    def connect(self, code: str) -> str:
+        """Exchange the code; returns a new session id (never the pre-sign-in one)."""
+        try:
+            body = self._request({"grant_type": "authorization_code", "code": code})
+        except _Refused as refused:
+            raise self._failed(refused.status) from None
+        user_id = body.get("user_id")
+        if not isinstance(user_id, str) or not user_id:
+            raise AuthError("Hevy sent an unexpected sign-in response.")
+        session_id = secrets.token_urlsafe(32)
+        now = self._clock()
+        self._store.sign_in(session_id, user_id, self._tokens(body), now + SESSION_LIFETIME_S)
+        log.info("sign-in succeeded")
+        return session_id
 
-    def access_token(self, *, rejected: str | None = None) -> str:
+    def access_token(self, session_id: str | None, *, rejected: str | None = None) -> str:
         """A valid access token; refreshes when expired or when Hevy ``rejected`` it."""
-        with self._lock:
-            tokens = self._store.load()
+        user_id = self._user(session_id)
+        with self._lock(user_id):
+            tokens = self._store.tokens(user_id)
             if tokens is None:
                 raise NotConnected
             fresh = tokens.expires_at - EXPIRY_MARGIN_S > self._clock()
             if fresh and tokens.access_token != rejected:
                 return tokens.access_token
-            tokens = self._request(
-                {"grant_type": "refresh_token", "refresh_token": tokens.refresh_token}
-            )
+            try:
+                body = self._request(
+                    {"grant_type": "refresh_token", "refresh_token": tokens.refresh_token}
+                )
+            except _Refused as refused:
+                if refused.status == 400:  # the grant is gone, for example revoked in Hevy
+                    log.info("access ended: deleting the user's tokens")
+                    self._forget(user_id)
+                    raise NotConnected from None
+                if refused.status == 401:
+                    log.error("token refresh unauthorized: check the client secret")
+                    raise NotConnected from None
+                raise self._failed(refused.status) from None
+            tokens = self._tokens(body)
             # Saved before use: the old refresh token no longer works.
-            self._store.save(tokens)
+            self._store.update_tokens(user_id, tokens)
             return tokens.access_token
 
-    def is_connected(self) -> bool:
-        return self._store.load() is not None
+    def user_id(self, session_id: str | None) -> str:
+        return self._user(session_id)
 
-    def disconnect(self) -> None:
-        with self._lock:
-            self._store.clear()
+    def _forget(self, user_id: str) -> None:
+        self._store.forget(user_id)
+        self.on_forget(user_id)
 
-    def _request(self, grant: dict[str, str]) -> Tokens:
-        form = {**grant, "client_id": self._client_id, "client_secret": self._client_secret}
+    def disconnect(self, session_id: str | None) -> None:
         try:
-            with httpx2.Client(transport=self._transport, timeout=10.0) as http:
-                response = http.post(TOKEN_URL, data=form)
-        except httpx2.TransportError:
-            raise AuthError("Could not reach Hevy to sign in. Try again.") from None
-        if response.status_code in (400, 401) and grant["grant_type"] == "refresh_token":
+            user_id = self._user(session_id)
+        except NotConnected:
+            return
+        with self._lock(user_id):
+            self._forget(user_id)
+        log.info("disconnected: tokens deleted")
+
+    def _user(self, session_id: str | None) -> str:
+        now = self._clock()
+        self._store.purge(now)
+        user_id = self._store.user_of(session_id, now) if session_id else None
+        if user_id is None:
             raise NotConnected
-        if response.status_code != 200:
-            raise AuthError(
-                f"Hevy refused the sign-in ({response.status_code})."
-                " Check EXERCISE_SUBSTITUTION_CLIENT_ID and EXERCISE_SUBSTITUTION_CLIENT_SECRET."
-            )
+        return user_id
+
+    def _failed(self, status: int) -> AuthError:
+        log.error("token request refused with status %s", status)
+        return AuthError(f"Hevy refused the sign-in ({status}).")
+
+    def _tokens(self, body: dict) -> Tokens:
         try:
-            body = response.json()
             return Tokens(
                 access_token=body["access_token"],
                 refresh_token=body["refresh_token"],
@@ -147,3 +163,25 @@ class OAuth:
             )
         except ValueError, KeyError, TypeError:
             raise AuthError("Hevy sent an unexpected sign-in response.") from None
+
+    def _request(self, grant: dict[str, str]) -> dict:
+        form = {
+            **grant,
+            "client_id": self._config.client_id,
+            "client_secret": self._config.client_secret,
+        }
+        try:
+            with httpx2.Client(transport=self._transport, timeout=10.0) as http:
+                response = http.post(TOKEN_URL, data=form)
+        except httpx2.TransportError:
+            log.error("token request failed: Hevy unreachable")
+            raise AuthError("Could not reach Hevy to sign in. Try again.") from None
+        if response.status_code != 200:
+            raise _Refused(response.status_code)
+        try:
+            body = response.json()
+        except ValueError:
+            body = None
+        if not isinstance(body, dict):
+            raise AuthError("Hevy sent an unexpected sign-in response.")
+        return body

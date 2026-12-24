@@ -2,15 +2,13 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from itertools import islice
 from typing import Any
 
 import httpx2
-
-from hevy_substitutes.auth import OAuth
 
 BASE_URL = "https://api.hevyapp.com"
 
@@ -101,8 +99,15 @@ def _routine(raw: dict[str, Any]) -> Routine:
 
 
 class Hevy:
-    def __init__(self, oauth: OAuth, transport: httpx2.BaseTransport | None = None) -> None:
-        self._oauth = oauth
+    def __init__(
+        self,
+        token: Callable[..., str],
+        transport: httpx2.BaseTransport | None = None,
+        cache_templates: Callable[[Callable], dict[str, Template]] | None = None,
+    ) -> None:
+        """``token(rejected=None)`` returns the access token of the user being served."""
+        self._token = token
+        self._cache_templates = cache_templates
         self._http = httpx2.Client(base_url=BASE_URL, transport=transport, timeout=10.0)
 
     def close(self) -> None:
@@ -115,10 +120,10 @@ class Hevy:
             raise HevyError(0, path) from None
 
     def _get(self, path: str, **params: Any) -> Any:
-        token = self._oauth.access_token()
+        token = self._token()
         response = self._send(path, params, token)
         if response.status_code == 401:
-            response = self._send(path, params, self._oauth.access_token(rejected=token))
+            response = self._send(path, params, self._token(rejected=token))
         if response.status_code != 200:
             raise HevyError(response.status_code, path)
         try:
@@ -150,6 +155,11 @@ class Hevy:
         return _routine(raw[0] if isinstance(raw, list) else raw)
 
     def templates(self) -> dict[str, Template]:
+        if self._cache_templates:
+            return self._cache_templates(self._load_templates)
+        return self._load_templates()
+
+    def _load_templates(self) -> dict[str, Template]:
         pages = self._pages("/v1/exercise_templates", "exercise_templates", 100)
         return {t.id: t for t in map(_template, pages)}
 
